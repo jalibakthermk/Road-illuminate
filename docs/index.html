@@ -437,6 +437,7 @@ th.num{font-family:var(--f-body)}
       <label class="f">Isolux levels (lx)<input type="text" id="levels" class="mono"></label>
       <label class="f">Range &amp; width thresholds (lx)<input type="text" id="thr" class="mono"></label>
       <label class="f">Width at distances (m)<input type="text" id="widthX" class="mono"></label>
+      <label class="f">Zone check sampling<select id="zoneStep"><option value="0.5">0.5 × 0.25 m (fast)</option><option value="0.1">0.1 × 0.1 m (fine)</option><option value="0.05">0.05 × 0.05 m (finest)</option></select><small>Grid used for zone min / max / average</small></label>
     </div>
   </details>
   </div>
@@ -638,7 +639,7 @@ function sampleIES(){
 
 /* ------------------------------------------------------------------ state */
 const DEFAULT={
-  method:"hspr",evalH:0,aimUnit:"deg",height:0.65,sep:1.4,aim:-0.57,toe:0,pitch:0,roll:0,pivot:-2.7,scale:1,angleSys:"azel",fluxM:"flat",only:"both",mirrorRight:false,mirrorAll:false,
+  method:"hspr",evalH:0,aimUnit:"deg",height:0.65,sep:1.4,aim:-0.57,toe:0,pitch:0,roll:0,pivot:-2.7,scale:1,angleSys:"azel",fluxM:"flat",zoneStep:"0.5",only:"both",mirrorRight:false,mirrorAll:false,
   side:"RHT",laneW:3.5,ownN:1,oppN:1,vehLane:1,laneOff:0,centre:"dashed",centreCol:"white",
   xmax:150,yfit:"road",ymin:-6,ymax:9,levels:"0.5, 1, 3, 5, 10, 20, 50, 100",thr:"1, 3",widthX:"10, 20, 30, 50",
   showContours:true,showReqs:true,markings:null,reqs:null,reqsExample:true,pairs:[]
@@ -807,9 +808,14 @@ ensureIds();
 
 function rangeOn(y,thr,xMax=400,dx=0.1){let last=null; for(let x=dx;x<=xMax;x+=dx){if(meets(Eat(x,y),thr)) last=x;} return last;}
 function widthAt(x,thr,lim=40,dy=0.05){let a=null,b=null; for(let y=-lim;y<=lim;y+=dy){if(meets(Eat(x,y),thr)){if(a===null)a=y; b=y;}} return a===null?null:[a,b];}
+/* Zone statistics on a regular sample grid. 0.5 × 0.25 m (fast, capped at 200 × 80 points) or a fine 0.1 / 0.05 m grid
+   (capped at 4000 × 800). While inputs are still changing, fine zones use the fast grid and are refined 250 ms later. */
+let fineReady=true, fineT=0;
 function zoneStat(r){
   const x1=Math.min(r.x1,r.x2),x2=Math.max(r.x1,r.x2),y1=Math.min(r.y1,r.y2),y2=Math.max(r.y1,r.y2);
-  const nx=Math.max(2,Math.min(200,Math.ceil((x2-x1)/0.5))), ny=Math.max(2,Math.min(80,Math.ceil((y2-y1)/0.25)));
+  const st=+S.zoneStep||0.5, fine=st<0.5&&fineReady;
+  const dx=fine?st:0.5, dy=fine?st:0.25, cx=fine?4000:200, cy=fine?800:80;
+  const nx=Math.max(2,Math.min(cx,Math.ceil((x2-x1)/dx))), ny=Math.max(2,Math.min(cy,Math.ceil((y2-y1)/dy)));
   let mn=Infinity,mx=-Infinity,s=0,c=0;
   for(let i=0;i<=nx;i++)for(let j=0;j<=ny;j++){const e=Eat(x1+(x2-x1)*i/nx,y1+(y2-y1)*j/ny); mn=Math.min(mn,e); mx=Math.max(mx,e); s+=e; c++;}
   return r.stat==="min"?mn:r.stat==="avg"?s/c:mx;
@@ -1119,7 +1125,7 @@ function renderInfo(){
   $("#aimU").textContent=au; $("#evalH").disabled=S.method!=="hspr";
   $("#hint-mount").textContent=`h ${S.height} m · aim ${S.aim}${S.aimUnit==="pct"?" %":"°"} · pitch ${S.pitch}°`;
   $("#hint-road").textContent=`${S.side} · ${S.laneW} m lanes · ${(S.markings||[]).length} lines`;
-  $("#hint-plot").textContent=`0–${S.xmax} m · ${parseList(S.levels).length} levels`;
+  $("#hint-plot").textContent=`0–${S.xmax} m · ${parseList(S.levels).length} levels${(+S.zoneStep||0.5)<0.5?` · zones ${S.zoneStep} m`:""}`;
   const onN=S.pairs.filter(p=>p.on).length;
   $("#hint-pairs").textContent=!S.pairs.length?"none":`${S.pairs.length} pair${S.pairs.length>1?"s":""}${onN<S.pairs.length?`, ${onN} on`:""}`;
 }
@@ -1285,7 +1291,8 @@ function drawAdbTargets(c){
 
 /* ------------------------------------------------------------------ main loop */
 let raf=0, infoDirty=true;
-function schedule(info){ if(info) infoDirty=true; if(!raf) raf=requestAnimationFrame(run); }
+function schedule(info,settled){
+  if(!settled&&(+S.zoneStep||0.5)<0.5){fineReady=false; clearTimeout(fineT); fineT=setTimeout(()=>{fineReady=true; schedule(false,true);},250);} if(info) infoDirty=true; if(!raf) raf=requestAnimationFrame(run); }
 function run(){
   raf=0;
   buildLamps();
@@ -1299,7 +1306,7 @@ function run(){
 
 /* ------------------------------------------------------------------ bind controls */
 const NUM=["evalH","height","sep","aim","toe","pitch","roll","pivot","scale","laneW","ownN","oppN","vehLane","laneOff","xmax","ymin","ymax"];
-const SEL=["method","aimUnit","angleSys","fluxM","only","side","centre","centreCol","yfit"], TXT=["levels","thr","widthX"], CHK=["mirrorRight","mirrorAll","showContours","showReqs"];
+const SEL=["method","aimUnit","angleSys","fluxM","zoneStep","only","side","centre","centreCol","yfit"], TXT=["levels","thr","widthX"], CHK=["mirrorRight","mirrorAll","showContours","showReqs"];
 const ROAD=new Set(["side","laneW","ownN","oppN","vehLane","laneOff","centre","centreCol"]);
 NUM.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("input",()=>{const v=parseFloat(el.value); if(!Number.isFinite(v))return; S[k]=v;
   if(k==="ymin"||k==="ymax"){S.yfit="manual"; $("#yfit").value="manual";}
@@ -1456,7 +1463,7 @@ document.addEventListener("DOMContentLoaded",()=>{ if(window.beamKit) beamKit.th
 renderPairs();
 for(const [id,v] of [["#mVert","hspr"],["#mRoad","road"]]) $(id).addEventListener("click",()=>{const sel=$("#method"); if(sel.value===v)return; sel.value=v; sel.dispatchEvent(new Event("change"));});
 $("#xmaxSel").addEventListener("change",e=>{if(e.target.value==="custom")return; S.xmax=+e.target.value; $("#xmax").value=S.xmax; schedule(true);});
-window.roadIlluminate={illuminance:(x,y)=>{buildLamps(); return Eat(x,y);}, state:S,
+window.roadIlluminate={zoneStat,illuminance:(x,y)=>{buildLamps(); return Eat(x,y);}, state:S,
   adb:{load:(text,name)=>{adbLoad(text,name||"scenario.json"); schedule(true);}, frame:k=>adbSetFrame(k), unload:()=>adbUnload(), get on(){return ADB.on;}}};
 renderMarkings(); fitY();
 schedule(true);
