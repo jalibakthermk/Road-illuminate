@@ -365,6 +365,7 @@ The flux in the file is found by integrating I over the measured range. The soli
 
 | Date | Change |
 | --- | --- |
+| 2026-12-10 | Web tool: intensity threshold. IES values below a limit (cd, or % of each file's peak) are set to 0 before the road calculation, removing stray low light; applies to all lamp files, not to beam-type detection or ADB scenarios. |
 | 2026-12-10 | Web tool: zone check sampling option. 0.5 × 0.25 m (fast, default as before), 0.1 × 0.1 m (fine) or 0.05 × 0.05 m (finest) for zone min / max / average; fine grids are calculated once inputs stop changing. |
 | 2026-11-25 | Web tool: flux solid angle option, as in HSPRevaluate. "Flat cell (as HSPR)", the default, counts dH·dV; "Exact, with cos V" weights each cell by cos V. Only the flux figure changes. |
 | 2026-11-22 | Web tool: load an ADB scenario exported by adbSim. Each lamp becomes low beam + weighted ADB segments per frame; targets and glare points are drawn on the plot; frame slider and playback for moving targets. |
