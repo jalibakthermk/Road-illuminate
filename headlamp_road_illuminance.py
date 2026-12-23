@@ -128,12 +128,10 @@ class HeadlampIES:
 
     def _prepare(self, mirror):
         H, V, cd = self.H, self.V, self.cd
-        # Laterally symmetric file (H from 0 only): mirror to negative H
-        if H[0] >= 0 and H[-1] > 0 and len(H) > 1:
-            if H[0] == 0:
-                H = np.concatenate([-H[:0:-1], H]); cd = np.vstack([cd[:0:-1], cd])
-            else:
-                H = np.concatenate([-H[::-1], H]); cd = np.vstack([cd[::-1], cd])
+        # Laterally symmetric file (H starts exactly at 0): mirror to negative H.
+        # A file that starts above 0 is an off-axis beam and is used as measured.
+        if H[0] == 0 and H[-1] > 0 and len(H) > 1:
+            H = np.concatenate([-H[:0:-1], H]); cd = np.vstack([cd[:0:-1], cd])
         if mirror:
             H = -H[::-1]; cd = cd[::-1]
         # make sure both axes ascend
@@ -214,7 +212,11 @@ def build_lamps(args):
         aim_deg = args.aim if args.aim_unit == "deg" else math.degrees(math.atan(args.aim / 100))
         # HSPR shifts the photometric data by the aim/toe angles; road mode tilts the lamp axis
         axes = R_veh @ (lamp_frame(0.0, 0.0) if hspr else lamp_frame(aim_pct, yaw))
+        # flux rescale: each lamp is scaled by the flux of its own file
+        flux = ies.flux(args.angle_system)
+        gain = args.lumens / flux if args.lumens else 1.0
         lamps.append(dict(name=name, pos=pos, axes=axes, ies=ies, method=args.method,
+                          flux=flux, gain=gain,
                           zp=args.eval_height if hspr else 0.0,
                           aimV=aim_deg if hspr else 0.0, aimH=-yaw if hspr else 0.0))
     return lamps
@@ -258,6 +260,7 @@ def road_illuminance(lamps, X, Y, system, scale):
             I = lp["ies"].intensity(H - lp["aimH"], V - lp["aimV"]) * scale
         else:
             I = lp["ies"].intensity(H, V) * scale
+        I = I * lp["gain"]
         # behind the lamp -> no light
         I = np.where(loc[..., 0] > 0, I, 0.0)
         E += I * (v[..., 0] if hspr else pz) / D ** 3
@@ -273,10 +276,11 @@ def meets(lamps, E, thr):
 # Evaluation helpers
 # =============================================================================
 def farthest_range(lamps, y0, thr, x_max, system, scale, dx=0.05):
-    xs = np.arange(dx, x_max + dx, dx)
+    """Return (range, capped); capped means E still reaches thr at x_max, so the true range is longer."""
+    xs = dx * np.arange(1, int(x_max / dx + 1e-6) + 1)
     E = road_illuminance(lamps, xs, np.full_like(xs, y0), system, scale)
     hit = np.nonzero(meets(lamps, E, thr))[0]
-    return None if hit.size == 0 else xs[hit[-1]]
+    return None if hit.size == 0 else (xs[hit[-1]], hit[-1] == xs.size - 1)
 
 
 def width_at(lamps, x0, thr, y_lim, system, scale, dy=0.02):
@@ -352,19 +356,20 @@ def main():
     lamps = build_lamps(args)
     sysname = args.angle_system
 
-    # optional flux rescale (per lamp file)
     scale = args.scale
-    flux = lamps[0]["ies"].flux(sysname)
-    if args.lumens:
-        scale *= args.lumens / flux
+    fluxes = [lp["flux"] for lp in lamps]
+    if len(fluxes) == 2 and args.ies_right:
+        flux_txt = f"left {fluxes[0]:.0f} lm, right {fluxes[1]:.0f} lm"
+    else:
+        flux_txt = f"{fluxes[0]:.0f} lm"
 
     # ---------------- header
     print(f"\nIES           : {args.ies}" + (f" | right: {args.ies_right}" if args.ies_right else ""))
     print(f"Angle system  : {sysname}  (H + right, V + up)")
     print("Method        : " + (f"vertical planes on road (HSPR), evaluation height {args.eval_height} m"
                                if args.method == "vertical" else "road surface, horizontal illuminance"))
-    print(f"Flux in file  : {flux:.0f} lm (within measured H-V range)"
-          + (f" -> scaled to {args.lumens:.0f} lm" if args.lumens else ""))
+    print(f"Flux in file  : {flux_txt} (within measured H-V range)"
+          + (f" -> scaled to {args.lumens:.0f} lm per lamp" if args.lumens else ""))
     print(f"Mounting      : h = {args.height} m, separation = {args.separation} m, "
           f"aim = {args.aim:+.2f} {'%' if args.aim_unit == 'pct' else 'deg'}, toe = {args.toe:+.2f} deg")
     print(f"Vehicle       : pitch = {args.pitch:+.2f} deg, roll = {args.roll:+.2f} deg, "
@@ -392,7 +397,10 @@ def main():
     for thr in args.thresholds:
         for y0 in args.range_y:
             r = farthest_range(lamps, y0, thr, args.x_max, sysname, scale)
-            rs = f"{r:6.1f} m" if r is not None else "   not reached"
+            if r is None:
+                rs = "   not reached"
+            else:
+                rs = f"{r[0]:6.1f} m" + (" or more (limit of --x-max)" if r[1] else "")
             print(f"  {thr:5.1f} lx on line {side(y0):>14s}: {rs}")
 
     print("\nWidth of illuminated area (E reaches the threshold):")

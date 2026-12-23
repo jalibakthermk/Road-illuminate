@@ -561,9 +561,8 @@ function parseIES(text,name){
 }
 function prepare(raw,mirror){
   let H=raw.H.slice(), rows=raw.rows.map(r=>r.slice());
-  if(H.length>1 && H[0]>=0){ // laterally symmetric file, mirror to negative H
-    if(H[0]===0){H=H.slice(1).reverse().map(x=>-x).concat(H); rows=rows.slice(1).reverse().concat(rows);}
-    else {H=H.slice().reverse().map(x=>-x).concat(H); rows=rows.slice().reverse().concat(rows);}
+  if(H.length>1 && H[0]===0){ // laterally symmetric file, mirror to negative H (a file starting above 0 is an off-axis beam, used as measured)
+    H=H.slice(1).reverse().map(x=>-x).concat(H); rows=rows.slice(1).reverse().concat(rows);
   }
   if(mirror){H=H.map(x=>-x).reverse(); rows=rows.slice().reverse();}
   const hi=H.map((v,i)=>i).sort((a,b)=>H[a]-H[b]);
@@ -744,6 +743,7 @@ function buildLamps(){
     addPair(pr.id,pr.name||`Pair ${i+2}`,+pr.x||0,+pr.y||0,+pr.sep||0,+pr.height||0.05,+pr.aim||0,+pr.toe||0,A,B,PAIR_COLORS[i%PAIR_COLORS.length]);
   });
 }
+const convAim=(a,from,to)=>from===to?a:+(to==="pct"?Math.tan(a*D2R)*100:Math.atan(a/100)/D2R).toFixed(3);
 const aimDeg=()=>S.aimUnit==="pct"?Math.atan(S.aim/100)/D2R:S.aim;
 const aimPct=()=>S.aimUnit==="pct"?S.aim:Math.tan(S.aim*D2R)*100;
 /* HSPR reference lookup: H, V snapped to the 0.05° grid and clamped to H ±45°, V ±15°,
@@ -817,8 +817,13 @@ if(!S.reqs) S.reqs=exampleReqs();
 const ensureIds=()=>S.reqs.forEach(r=>{if(!r.id) r.id=reqSeq++; else reqSeq=Math.max(reqSeq,r.id+1);});
 ensureIds();
 
-function rangeOn(y,thr,xMax=400,dx=0.1){let last=null; for(let x=dx;x<=xMax;x+=dx){if(meets(Eat(x,y),thr)) last=x;} return last;}
-function widthAt(x,thr,lim=40,dy=0.05){let a=null,b=null; for(let y=-lim;y<=lim;y+=dy){if(meets(Eat(x,y),thr)){if(a===null)a=y; b=y;}} return a===null?null:[a,b];}
+/* Ranges are searched up to RANGE_MAX. A check with a higher limit searches just past that limit (at most 2000 m), so its verdict is real.
+   A range that ends at the search limit is shown with "≥", because the light reaches further. */
+const RANGE_MAX=400, WIDTH_LIM=60;
+const reqXMax=r=>Math.min(2000,Math.max(RANGE_MAX,Math.ceil(+r.limit||0)+1));
+const fmtReach=(d,dec,xMax=RANGE_MAX)=>(d>=xMax?"≥ ":"")+fmt(d,dec);
+function rangeOn(y,thr,xMax=RANGE_MAX){let last=null; for(let i=1;i<=xMax*10;i++){const x=i/10; if(meets(Eat(x,y),thr)) last=x;} return last;}
+function widthAt(x,thr,lim=WIDTH_LIM,dy=0.05){let a=null,b=null; for(let y=-lim;y<=lim;y+=dy){if(meets(Eat(x,y),thr)){if(a===null)a=y; b=y;}} return a===null?null:[a,b];}
 /* Zone statistics on a regular sample grid. 0.5 × 0.25 m (fast, capped at 200 × 80 points) or a fine 0.1 / 0.05 m grid
    (capped at 4000 × 800). While inputs are still changing, fine zones use the fast grid and are refined 250 ms later. */
 let fineReady=true, fineT=0;
@@ -832,7 +837,7 @@ function zoneStat(r){
   return r.stat==="min"?mn:r.stat==="avg"?s/c:mx;
 }
 /* farthest distance where E reaches thr anywhere between y1 and y2: coarse scan from far to near, then refine */
-function maxReach(thr,y1,y2,xMax=400){
+function maxReach(thr,y1,y2,xMax=RANGE_MAX){
   const ya=Math.min(y1,y2), yb=Math.max(y1,y2);
   const hitRow=(x,ys)=>{let best=null; for(const y of ys){const e=Eat(x,y); if(meets(e,thr)&&(best===null||e>best.e)) best={y,e};} return best;};
   const grid=(a,b,st)=>{const o=[]; for(let y=a;y<=b+1e-9;y+=st) o.push(+y.toFixed(4)); return o;};
@@ -841,16 +846,17 @@ function maxReach(thr,y1,y2,xMax=400){
   for(let x=xMax;x>0;x-=1){if(hitRow(x,coarseY)){xc=x; break;}}
   if(xc===null) return null;
   let found={x:xc,y:hitRow(xc,coarseY).y};
+  if(xc>=xMax) return found;
   for(let x=xc+1;x>=xc;x-=0.05){const h=hitRow(+x.toFixed(3),grid(ya,yb,0.05)); if(h){found={x:+x.toFixed(2),y:h.y}; break;}}
   return found;
 }
 function evalReq(r){
   let v=null,unit="lx",txt;
   if(r.type==="point"){v=Eat(+r.x,+r.y); txt=fmt(v,2)+" lx";}
-  else if(r.type==="range"){const d=rangeOn(+r.y,+r.thr); v=d===null?0:d; unit="m"; txt=d===null?"not reached":fmt(d,1)+" m";}
+  else if(r.type==="range"){const xm=reqXMax(r), d=rangeOn(+r.y,+r.thr,xm); v=d===null?0:d; unit="m"; txt=d===null?"not reached":fmtReach(d,1,xm)+" m";}
   else if(r.type==="width"){const w=widthAt(+r.x,+r.thr); v=w?w[1]-w[0]:0; unit="m"; txt=w?fmt(v,2)+" m":"none";}
-  else if(r.type==="maxrange"){const m=maxReach(+r.thr,+r.y1,+r.y2); v=m?m.x:0; unit="m";
-    txt=m?`${fmt(m.x,1)} m at ${Math.abs(m.y)<0.005?"axis":fmt(Math.abs(m.y),2)+" m "+(m.y>0?"L":"R")}`:"not reached";
+  else if(r.type==="maxrange"){const xm=reqXMax(r), m=maxReach(+r.thr,+r.y1,+r.y2,xm); v=m?m.x:0; unit="m";
+    txt=m?`${fmtReach(m.x,1,xm)} m at ${Math.abs(m.y)<0.005?"axis":fmt(Math.abs(m.y),2)+" m "+(m.y>0?"L":"R")}`:"not reached";
     const ok0=(r.limit===null||r.limit===undefined||r.limit==="")?null:(r.op==="<="?v<=+r.limit:v>=+r.limit);
     return {v,txt,ok:ok0,unit,at:m};}
   else if(r.type==="zone"){v=zoneStat(r); txt=`${r.stat||"max"} ${fmt(v,2)} lx`;}
@@ -960,7 +966,7 @@ function drawBase(){
         if(Number.isFinite(+r.limit)&&r.limit!==null&&r.limit!==""){c.setLineDash([4,3]); c.beginPath(); c.moveTo(X(+r.limit),Y(Math.min(yb,VIEW.y1))); c.lineTo(X(+r.limit),Y(Math.max(ya,VIEW.y0))); c.stroke(); c.setLineDash([]);}
         if(at){const px=X(Math.min(at.x,VIEW.x1)),py=Y(at.y); c.beginPath(); c.arc(px,py,4.5,0,7); c.stroke(); c.beginPath(); c.arc(px,py,1.8,0,7); c.fill(); lx=px+7; ly=py-8;}
         else {lx=X(+r.limit||0)+5; ly=VIEW.m.t+10;}}
-      else if(r.type==="width"){const px=X(+r.x), w=widthAt(+r.x,+r.thr,Math.max(30,Math.abs(S.ymin),Math.abs(S.ymax)));
+      else if(r.type==="width"){const px=X(+r.x), w=widthAt(+r.x,+r.thr);
         if(w){c.beginPath(); c.moveTo(px,Y(w[0])); c.lineTo(px,Y(w[1])); c.stroke(); [0,1].forEach(k=>{c.beginPath(); c.moveTo(px-5,Y(w[k])); c.lineTo(px+5,Y(w[k])); c.stroke();});}
         lx=px+6; ly=(w?Y(w[1]):VIEW.m.t+10)-8;}
       c.fillStyle="#e6eef4"; c.fillText(tag,lx,ly);
@@ -1017,18 +1023,17 @@ function renderResults(){
   const thr=parseList(S.thr).slice(0,4), wx=parseList(S.widthX).slice(0,6);
   const lines=[{name:"Vehicle axis",y:0}].concat((S.markings||[]).map(m=>({name:m.name,y:+m.y})));
   // range: sample each line once, reuse for all thresholds
-  const rows=lines.map(L=>{const last=thr.map(()=>null); for(let x=0.1;x<=400;x+=0.1){const e=Eat(x,L.y); thr.forEach((t,k)=>{if(meets(e,t)) last[k]=x;});} return {L,last};});
+  const rows=lines.map(L=>{const last=thr.map(()=>null); for(let i=1;i<=RANGE_MAX*10;i++){const x=i/10, e=Eat(x,L.y); thr.forEach((t,k)=>{if(meets(e,t)) last[k]=x;});} return {L,last};});
   $("#rangeTbl").innerHTML=`<thead><tr><th>Line</th><th class="num">Position</th>${thr.map(t=>`<th class="num">${t} lx</th>`).join("")}</tr></thead><tbody>`+
-    rows.map(({L,last})=>`<tr><td>${esc(L.name)}</td><td class="num">${Math.abs(L.y)<0.005?"axis":fmt(Math.abs(L.y),2)+" m "+(L.y>0?"L":"R")}</td>${last.map(d=>`<td class="num">${d===null?"—":fmt(d,1)+" m"}</td>`).join("")}</tr>`).join("")+"</tbody>";
-  const lim=Math.max(30,Math.abs(S.ymin),Math.abs(S.ymax));
+    rows.map(({L,last})=>`<tr><td>${esc(L.name)}</td><td class="num">${Math.abs(L.y)<0.005?"axis":fmt(Math.abs(L.y),2)+" m "+(L.y>0?"L":"R")}</td>${last.map(d=>`<td class="num">${d===null?"—":fmtReach(d,1)+" m"}</td>`).join("")}</tr>`).join("")+"</tbody>";
   $("#widthTbl").innerHTML=`<thead><tr><th>Distance</th>${thr.map(t=>`<th class="num">${t} lx</th>`).join("")}</tr></thead><tbody>`+
-    wx.map(x=>`<tr><td>${x} m</td>${thr.map(t=>{const w=widthAt(x,t,lim); return `<td class="num" title="${w?`${fmt(Math.abs(w[0]),2)} m ${w[0]>0?"L":"R"} to ${fmt(Math.abs(w[1]),2)} m ${w[1]>0?"L":"R"}`:""}">${w?fmt(w[1]-w[0],1)+" m":"—"}</td>`;}).join("")}</tr>`).join("")+"</tbody>";
+    wx.map(x=>`<tr><td>${x} m</td>${thr.map(t=>{const w=widthAt(x,t); return `<td class="num" title="${w?`${fmt(Math.abs(w[0]),2)} m ${w[0]>0?"L":"R"} to ${fmt(Math.abs(w[1]),2)} m ${w[1]>0?"L":"R"}`:""}">${w?fmt(w[1]-w[0],1)+" m":"—"}</td>`;}).join("")}</tr>`).join("")+"</tbody>";
   const hits=LAMPS.map(L=>{const el=Math.asin(L.f[2])/D2R+L.aimV; return {L,el,d:el<0?L.pz/Math.tan(-el*D2R):null};});
   const kv=(k,v,e,cls)=>`<div class="kv ${cls||""}"><b>${k}</b><span>${v}</span>${e?`<em>${e}</em>`:""}</div>`;
   const nCh=S.reqs.filter(r=>lastEval[r.id]&&lastEval[r.id].ok!==null).length, nFail=S.reqs.filter(r=>lastEval[r.id]&&lastEval[r.id].ok===false).length;
   const b=rawL.beam, side=y=>Math.abs(y)<0.005?"axis":`${fmt(Math.abs(y),1)} m ${y>0?"L":"R"}`;
   const axis=rows[0]?rows[0].last:[]; const t0=thr[0], t1=thr[thr.length-1];
-  const wAt=wx.includes(20)?20:wx[0], wv=wAt!=null&&t0!=null?widthAt(wAt,t0,lim):null;
+  const wAt=wx.includes(20)?20:wx[0], wv=wAt!=null&&t0!=null?widthAt(wAt,t0):null;
   const mainHits=hits.filter(h=>h.L.group===0), sideHits=mainHits.map(h=>h.d===null?"—":fmt(h.d,0)).join(" / ");
   $("#summary").innerHTML=
     kv("Customer checks",!S.reqs.length?"No checks":!nCh?"No limits set":nFail?`${nFail} of ${nCh} fail`:`Pass ${nCh}/${nCh}`,
@@ -1036,7 +1041,7 @@ function renderResults(){
        "verdict "+(!nCh?"":nFail?"bad":"ok"))+
     kv("Beam",b?esc(b.type+(b.side?" · "+b.side:"")):"—",esc(rawL.sample?"sample beam":rawL.name))+
     kv("E max",`${fmt(G.emax,G.emax<10?2:0)} lx`,`${fmt(G.ex,1)} m, ${side(G.ey)}`)+
-    kv(`Reach ${t0??"–"} / ${t1??"–"} lx`,`${axis[0]==null?"—":fmt(axis[0],0)} / ${axis[axis.length-1]==null?"—":fmt(axis[axis.length-1],0)} m`,"along the vehicle axis")+
+    kv(`Reach ${t0??"–"} / ${t1??"–"} lx`,`${axis[0]==null?"—":fmtReach(axis[0],0)} / ${axis[axis.length-1]==null?"—":fmtReach(axis[axis.length-1],0)} m`,"along the vehicle axis")+
     kv("Axis on road",`${sideHits||"—"} m`,(mainHits.map(h=>h.L.name).join(" / ")||"main")+" lamp"+(S.pairs.some(p=>p.on)?", main pair":""))+
     kv(`Width at ${wAt??"–"} m`,wv?`${fmt(wv[1]-wv[0],1)} m`:"—",t0!=null?`at ${t0} lx`:"")+
     (ADB.on?kv("ADB frame",`t ${fmt(ADB.sc.frames[ADB.k].t,2)} s`,`${["L","R"].map(k=>(ADB.sc.frames[ADB.k].weights[k]||[]).filter(w=>w<=0).length).join(" / ")} segments off (L / R)`):"")+
@@ -1213,7 +1218,8 @@ function adbLoad(text,name){
   const R=sameR?L:adbSide(ph,"R",mirror,cache);
   for(const [k,sd] of [["L",L],["R",R]]){const n=sd.segs.length, bad=o.frames.findIndex(f=>!f.weights||!Array.isArray(f.weights[k])||f.weights[k].length!==n);
     if(bad>=0) throw new Error(`Frame ${bad+1}: the ${k==="L"?"left":"right"} lamp needs ${n} segment weights.`);}
-  if(!ADB.on) ADB.prev={S:Object.fromEntries(ADB_KEYS.map(k=>[k,S[k]])),markings:S.markings,rawL,rawR};
+  if(!ADB.on) ADB.prev={S:Object.fromEntries(ADB_KEYS.map(k=>[k,S[k]])),markings:S.markings,rawL,rawR,pairAim:new Map(S.pairs.map(p=>[p.id,p.aim]))};
+  S.pairs.forEach(p=>p.aim=convAim(+p.aim||0,S.aimUnit,"deg"));   // the scenario works in degrees
   Object.assign(ADB,{on:true,name,sc:o,sides:{L,R},k:0});
   // mounting, road and evaluation as in adbSim; the beam files are already mirrored to H right-positive
   const m=o.mounting||{}, rd=o.road||{}, ev=o.evaluation||{};
@@ -1223,14 +1229,17 @@ function adbLoad(text,name){
     xmax:+ev.xMax||S.xmax,yfit:"road"});
   rawL=L.lowRaw||rawL; rawL=Object.assign(Object.create(Object.getPrototypeOf(rawL)),rawL,{name:`adbSim scenario: ${name}`}); rawR=null;
   if(!rawL.beam) rawL.beam=classifyBeam(rawL);
-  adbCompose(); buildMarkings(); renderMarkings(); fitY(); adbSyncControls(); adbUI();
+  adbCompose(); buildMarkings(); renderMarkings(); fitY(); adbSyncControls(); renderPairs(); adbUI();
   $("#sec-adb").open=true;
 }
 function adbUnload(){
   if(!ADB.on) return;
-  const pv=ADB.prev; Object.assign(S,pv.S); S.markings=pv.markings; rawL=pv.rawL; rawR=pv.rawR;
+  const pv=ADB.prev;
+  // lamp pair aim back to the earlier unit; the exact earlier value unless it was edited meanwhile
+  S.pairs.forEach(p=>{const a=convAim(+p.aim||0,S.aimUnit,pv.S.aimUnit), a0=pv.pairAim.get(p.id); p.aim=a0!==undefined&&Math.abs(a-a0)<0.003?a0:a;});
+  Object.assign(S,pv.S); S.markings=pv.markings; rawL=pv.rawL; rawR=pv.rawR;
   adbStop(); Object.assign(ADB,{on:false,sc:null,sides:null,P:null,prev:null});
-  renderMarkings(); adbSyncControls(); adbUI(); schedule(true); toast("ADB scenario unloaded");
+  renderMarkings(); adbSyncControls(); renderPairs(); adbUI(); schedule(true); toast("ADB scenario unloaded");
 }
 function adbSyncControls(){
   NUM.forEach(k=>{$("#"+k).value=S[k];}); SEL.forEach(k=>{$("#"+k).value=S[k];}); CHK.forEach(k=>{$("#"+k).checked=!!S[k];});
@@ -1324,7 +1333,7 @@ NUM.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("input",()
   if(ROAD.has(k)){buildMarkings(); renderMarkings(); fitY();}
   schedule(true);});});
 SEL.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("change",()=>{
-  if(k==="aimUnit"&&el.value!==S.aimUnit){const cv2=a=>+(el.value==="pct"?Math.tan(a*D2R)*100:Math.atan(a/100)/D2R).toFixed(3);
+  if(k==="aimUnit"&&el.value!==S.aimUnit){const cv2=a=>convAim(a,S.aimUnit,el.value);
     S.aim=cv2(S.aim); $("#aim").value=S.aim; S.pairs.forEach(p=>p.aim=cv2(+p.aim||0)); S.aimUnit=el.value; renderPairs();}
   S[k]=el.value; if(ROAD.has(k)){buildMarkings(); renderMarkings();} fitY(); schedule(true);});});
 TXT.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("change",()=>{S[k]=el.value; schedule(true);});});
