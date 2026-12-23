@@ -79,6 +79,7 @@ EXAMPLE
 
 import argparse
 import math
+import re
 
 import numpy as np
 
@@ -86,6 +87,13 @@ import numpy as np
 # =============================================================================
 # IES reader for Type A / Type B (H-V) photometry
 # =============================================================================
+def to_float(token):
+    try:
+        return float(token)
+    except ValueError:
+        return math.nan
+
+
 class HeadlampIES:
     def __init__(self, path, mirror=False):
         self.path = path
@@ -96,34 +104,41 @@ class HeadlampIES:
         with open(path, "r", errors="replace") as fh:
             lines = fh.read().splitlines()
         idx = 0
-        while idx < len(lines) and not lines[idx].strip().upper().startswith("TILT"):
+        while idx < len(lines) and not re.match(r"\s*TILT\s*=", lines[idx], re.I):
             idx += 1
         if idx == len(lines):
             raise ValueError(f"{path}: no TILT= line, not a valid IES file.")
         tilt = lines[idx].split("=", 1)[1].strip().upper()
-        nums = [float(t) for t in " ".join(lines[idx + 1:]).replace(",", " ").split()]
-        pos = 0
-        if tilt == "INCLUDE":
-            pos += 1
-            n = int(nums[pos]); pos += 1 + 2 * n
-        (_n_lamps, _lm_per_lamp, self.multiplier, n_v, n_h,
-         self.ptype, _units, _w, _l, _h) = nums[pos:pos + 10]
-        pos += 10
-        self.ballast, _f, _watts = nums[pos:pos + 3]
-        pos += 3
-        n_v, n_h = int(n_v), int(n_h)
-        self.V = np.array(nums[pos:pos + n_v]); pos += n_v
-        self.H = np.array(nums[pos:pos + n_h]); pos += n_h
-        cd = np.array(nums[pos:pos + n_v * n_h])
-        if cd.size != n_v * n_h:
-            raise ValueError(f"{path}: candela table incomplete.")
-        # rows = horizontal angles, columns = vertical angles
-        self.cd = cd.reshape(n_h, n_v) * self.multiplier * self.ballast
-
-        if int(self.ptype) == 1:
+        nums = [to_float(t) for t in " ".join(lines[idx + 1:]).replace(",", " ").split()]
+        try:
+            pos = 0
+            if tilt == "INCLUDE":
+                pos += 1
+                n = int(nums[pos]); pos += 1 + 2 * n
+            (_n_lamps, _lm_per_lamp, self.multiplier, n_v, n_h,
+             self.ptype, _units, _w, _l, _h) = nums[pos:pos + 10]
+            pos += 10
+            ballast, _f, _watts = nums[pos:pos + 3]
+            pos += 3
+            n_v, n_h, ptype = int(n_v), int(n_h), int(self.ptype)
+        except (ValueError, IndexError):
+            raise ValueError(f"{path}: the file header is incomplete or has unreadable values.") from None
+        if ptype == 1:
             raise ValueError(
                 f"{path}: Type C photometry. Headlamp mode needs H-V data "
                 "(Type A or B). Re-export the file with H-V angles.")
+        if n_v < 2 or n_h < 2:
+            raise ValueError(f"{path}: {n_h} horizontal and {n_v} vertical angles. "
+                             "At least two of each are needed.")
+        # an empty (0) ballast factor counts as 1, as in the web tool
+        self.ballast = ballast if math.isfinite(ballast) and ballast > 0 else 1.0
+        self.V = np.array(nums[pos:pos + n_v]); pos += n_v
+        self.H = np.array(nums[pos:pos + n_h]); pos += n_h
+        cd = np.array(nums[pos:pos + n_v * n_h])
+        if cd.size != n_v * n_h or not all(np.isfinite(a).all() for a in (self.V, self.H, cd)):
+            raise ValueError(f"{path}: the angles or the candela table are incomplete or have unreadable values.")
+        # rows = horizontal angles, columns = vertical angles
+        self.cd = cd.reshape(n_h, n_v) * self.multiplier * self.ballast
 
     def _prepare(self, mirror):
         H, V, cd = self.H, self.V, self.cd
@@ -213,6 +228,8 @@ def build_lamps(args):
         axes = R_veh @ (lamp_frame(0.0, 0.0) if hspr else lamp_frame(aim_pct, yaw))
         # flux rescale: each lamp is scaled by the flux of its own file
         flux = ies.flux(args.angle_system)
+        if args.lumens and flux <= 0:
+            raise ValueError(f"{ies.path}: the file has no luminous flux, so --lumens cannot scale it.")
         gain = args.lumens / flux if args.lumens else 1.0
         lamps.append(dict(name=name, pos=pos, axes=axes, ies=ies, method=args.method,
                           flux=flux, gain=gain,
@@ -352,7 +369,10 @@ def main():
     if args.method == "hspr":
         args.method = "vertical"
 
-    lamps = build_lamps(args)
+    try:
+        lamps = build_lamps(args)
+    except (OSError, ValueError) as err:
+        raise SystemExit(f"Error: {err}")
     sysname = args.angle_system
 
     scale = args.scale
@@ -435,11 +455,15 @@ def main():
         fig, ax = plt.subplots(figsize=(12, 5))
         levels = [0.5, 1, 3, 5, 10, 20, 50, 100]
         levels = [l for l in levels if l < E.max()]
-        cf = ax.contourf(X, Y, np.clip(E, 0.1, None), levels=[0.1] + levels + [E.max()],
-                         cmap="magma")
-        cs = ax.contour(X, Y, E, levels=levels, colors="w", linewidths=0.6)
-        ax.clabel(cs, fmt="%g lx", fontsize=8)
-        fig.colorbar(cf, label="E [lx]")
+        if E.max() > 0.1:
+            cf = ax.contourf(X, Y, np.clip(E, 0.1, None), levels=[0.1] + levels + [E.max()],
+                             cmap="magma")
+            fig.colorbar(cf, label="E [lx]")
+        else:
+            ax.text(0.5, 0.9, "E is 0.1 lx or less everywhere", transform=ax.transAxes, ha="center")
+        if levels:
+            cs = ax.contour(X, Y, E, levels=levels, colors="w", linewidths=0.6)
+            ax.clabel(cs, fmt="%g lx", fontsize=8)
         for lp in lamps:
             ax.plot(lp["pos"][0], lp["pos"][1], "c>", ms=8)
         if args.road_edges:
@@ -448,7 +472,7 @@ def main():
         ax.axhline(0, color="0.5", ls=":", lw=0.8)
         ax.set_xlabel("x, distance ahead [m]")
         ax.set_ylabel("y [m]  (+ left / - right)")
-        ax.set_title(f"Headlamp road isolux | h {args.height} m, aim {args.aim:+.1f} %, "
+        ax.set_title(f"Headlamp road isolux | h {args.height} m, aim {args.aim:+.1f} {'%' if args.aim_unit == 'pct' else 'deg'}, "
                      f"pitch {args.pitch:+.1f} deg")
         plt.tight_layout(); plt.show()
 

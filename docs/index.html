@@ -546,19 +546,19 @@ function parseIES(text,name){
   const head=nums.slice(p,p+10); p+=10;
   const nv=head[3]|0, nh=head[4]|0, ptype=head[5]|0, mult=head[2];
   const ballast=nums[p]; p+=3;
-  if(!(nv>1&&nh>0)) throw new Error("The angle counts in the file header are not valid.");
+  if(ptype===1) throw new Error("This file uses Type C photometry (a luminaire). Headlamps need H-V photometry (Type A or B). Re-export the file with H-V angles.");
+  if(!(nv>1&&nh>1)) throw new Error(`The file has ${nh} horizontal and ${nv} vertical angles. At least two of each are needed.`);
   const V=nums.slice(p,p+nv); p+=nv;
   const H=nums.slice(p,p+nh); p+=nh;
   const cd=nums.slice(p,p+nv*nh);
-  if(cd.length<nv*nh||cd.some(x=>!Number.isFinite(x))) throw new Error("The candela table is incomplete or has unreadable values.");
-  if(ptype===1) throw new Error("This file uses Type C photometry (a luminaire). Headlamps need H-V photometry (Type A or B). Re-export the file with H-V angles.");
+  if(cd.length<nv*nh||[V,H,cd].some(a=>a.some(x=>!Number.isFinite(x)))) throw new Error("The angles or the candela table are incomplete or have unreadable values.");
   const k=(Number.isFinite(mult)?mult:1)*(Number.isFinite(ballast)&&ballast>0?ballast:1);
   const rows=[]; for(let h=0;h<nh;h++) rows.push(cd.slice(h*nv,(h+1)*nv).map(x=>x*k));
   return {name,H,V,rows,ptype};
 }
 function prepare(raw,mirror){
   let H=raw.H.slice(), rows=raw.rows.map(r=>r.slice());
-  if(H.length>1 && H[0]===0){ // laterally symmetric file, mirror to negative H (a file starting above 0 is an off-axis beam, used as measured)
+  if(H[0]===0){ // laterally symmetric file, mirror to negative H (a file starting above 0 is an off-axis beam, used as measured)
     H=H.slice(1).reverse().map(x=>-x).concat(H); rows=rows.slice(1).reverse().concat(rows);
   }
   if(mirror){H=H.map(x=>-x).reverse(); rows=rows.slice().reverse();}
@@ -573,7 +573,6 @@ function bs(a,x){let lo=0,hi=a.length-2; if(x<=a[0])return 0; if(x>=a[hi+1])retu
 function intensity(L,H,V){
   const hs=L.Hs,vs=L.Vs;
   if(H<hs[0]||H>hs[hs.length-1]||V<vs[0]||V>vs[vs.length-1]) return 0;
-  if(hs.length===1){const j=bs(vs,V), tv=(V-vs[j])/(vs[j+1]-vs[j]); return L.cd[j]*(1-tv)+L.cd[j+1]*tv;}
   const i=bs(hs,H), j=bs(vs,V), nv=L.nv;
   const th=(H-hs[i])/(hs[i+1]-hs[i]), tv=(V-vs[j])/(vs[j+1]-vs[j]);
   const c=L.cd, a=i*nv+j, b=(i+1)*nv+j;
@@ -1062,7 +1061,7 @@ function renderReqs(){
   if(document.activeElement!==$("#reqJson")) $("#reqJson").value=JSON.stringify(S.reqs.map(({id,...r})=>r),null,2);
 }
 function buildReqTable(){
-  const num=(r,k,u,step)=>`<label>${k}<input type="number" step="${step||0.5}" data-r="${r.id}" data-k="${k}" value="${r[k]??""}" aria-label="${k} in ${u}">${u}</label>`;
+  const num=(r,k,u,step)=>`<label>${k}<input type="number" step="${step||0.5}" data-r="${r.id}" data-k="${k}" value="${esc(r[k]??"")}" aria-label="${k} in ${u}">${u}</label>`;
   const params=r=>{
     if(r.type==="point") return num(r,"x","m")+num(r,"y","m",0.05);
     if(r.type==="range") return num(r,"y","m",0.05)+num(r,"thr","lx",0.5);
@@ -1075,7 +1074,7 @@ function buildReqTable(){
       <td><input type="text" class="lab" data-r="${r.id}" data-k="label" value="${esc(r.label||"")}" aria-label="Requirement name"></td>
       <td><select data-r="${r.id}" data-k="type" aria-label="Check type">${[["point","point"],["range","range on line"],["maxrange","max range"],["width","width"],["zone","zone"]].map(([t,l])=>`<option value="${t}" ${r.type===t?"selected":""}>${l}</option>`).join("")}</select></td>
       <td><div class="params">${params(r)}</div></td>
-      <td><div class="lim"><select data-r="${r.id}" data-k="op" aria-label="Comparison"><option value=">=" ${r.op!=="<="?"selected":""}>≥</option><option value="<=" ${r.op==="<="?"selected":""}>≤</option></select><input type="number" step="0.5" data-r="${r.id}" data-k="limit" value="${r.limit??""}" placeholder="none" aria-label="Limit"><span class="unit"></span></div></td>
+      <td><div class="lim"><select data-r="${r.id}" data-k="op" aria-label="Comparison"><option value=">=" ${r.op!=="<="?"selected":""}>≥</option><option value="<=" ${r.op==="<="?"selected":""}>≤</option></select><input type="number" step="0.5" data-r="${r.id}" data-k="limit" value="${esc(r.limit??"")}" placeholder="none" aria-label="Limit"><span class="unit"></span></div></td>
       <td class="meas num"></td><td class="res"></td>
       <td><button class="btn ghost" type="button" data-del="${r.id}" aria-label="Delete check ${i+1}">✕</button></td></tr>`).join("");
 }
@@ -1200,7 +1199,7 @@ function adbCompose(){
     out[k]={Hs:sd.G.Hs,Vs:sd.G.Vs,cd,nv,peak,pH:sd.G.Hs[Math.floor(pi/nv)],pV:sd.G.Vs[pi%nv]};}
   ADB.P=out;
 }
-const ADB_KEYS=["method","evalH","aimUnit","height","sep","aim","toe","pitch","roll","angleSys","only","mirrorRight","mirrorAll","side","laneW","ownN","oppN","vehLane","laneOff","xmax","yfit"];
+const ADB_KEYS=["method","evalH","aimUnit","height","sep","aim","toe","pitch","roll","angleSys","only","mirrorRight","mirrorAll","side","laneW","ownN","oppN","vehLane","laneOff","xmax","yfit","ymin","ymax"];
 function adbLoad(text,name){
   const o=JSON.parse(text);
   if(!o||o.format!=="adbsim-road-scenario") throw new Error("This is not an adbSim road scenario (format \"adbsim-road-scenario\").");
@@ -1212,6 +1211,7 @@ function adbLoad(text,name){
   const R=sameR?L:adbSide(ph,"R",mirror,cache);
   for(const [k,sd] of [["L",L],["R",R]]){const n=sd.segs.length, bad=o.frames.findIndex(f=>!f.weights||!Array.isArray(f.weights[k])||f.weights[k].length!==n);
     if(bad>=0) throw new Error(`Frame ${bad+1}: the ${k==="L"?"left":"right"} lamp needs ${n} segment weights.`);}
+  adbStop();   // a scenario that is still playing would keep its old timeline
   if(!ADB.on) ADB.prev={S:Object.fromEntries(ADB_KEYS.map(k=>[k,S[k]])),markings:S.markings,rawL,rawR,pairAim:new Map(S.pairs.map(p=>[p.id,p.aim]))};
   S.pairs.forEach(p=>p.aim=convAim(+p.aim||0,S.aimUnit,"deg"));   // the scenario works in degrees
   Object.assign(ADB,{on:true,name,sc:o,sides:{L,R},k:0});
@@ -1252,8 +1252,8 @@ function adbUI(){
   if(Math.abs(+(o.mounting||{}).aimH_deg||0)>1e-9) notes.push(`horizontal aim ${o.mounting.aimH_deg}° not applied (Road Illuminate has toe only)`);
   if(S.pairs.some(p=>p.on)) notes.push("extra lamp pairs are on and add their light");
   $("#metaAdb").innerHTML=[`${esc(o.generator||"adbSim")} · ${ph.mode==="synthetic"?`high beam + ${n} boundaries-based segments`:`${n} segment files`} per lamp`,
-    `${ADB.sides.R===ADB.sides.L?"right lamp uses the left files":"separate right-lamp files"} · ${ph.angleSystem} · table ${ADB.sides.L.G.Hs.length}×${ADB.sides.L.G.Vs.length}`,
-    `controller: margin ${o.controller?.marginH_deg??"?"}°/${o.controller?.marginV_deg??"?"}°, latency ${o.controller?.latency_ms??0} ms${o.dynamic?", moving targets":", static scene"}`,
+    `${ADB.sides.R===ADB.sides.L?"right lamp uses the left files":"separate right-lamp files"} · ${S.angleSys} · table ${ADB.sides.L.G.Hs.length}×${ADB.sides.L.G.Vs.length}`,
+    `controller: margin ${esc(o.controller?.marginH_deg??"?")}°/${esc(o.controller?.marginV_deg??"?")}°, latency ${esc(o.controller?.latency_ms??0)} ms${o.dynamic?", moving targets":", static scene"}`,
     ...notes.map(t=>`<span style="color:var(--warn)">${esc(t)}</span>`)].join("<br>");
   const sl=$("#adbFrame"); sl.max=fr.length-1; sl.value=ADB.k; sl.disabled=fr.length<2; $("#adbPlay").disabled=fr.length<2;
   adbInfo();
@@ -1265,8 +1265,8 @@ function adbInfo(){
   $("#adbTime").textContent=`t ${fmt(fr.t,2)} s · ${ADB.k+1}/${N}`;
   const segRow=k=>{const w=fr.weights[k]||[]; return `<div class="segs"><span class="lbl">${k==="L"?"Left":"Right"}</span>${w.map((x,i)=>
     `<span class="sg ${x>=1?"on":x<=0?"off":"dim"}" title="Segment ${i+1}: ${x>=1?"on":x<=0?"off":Math.round(x*100)+" %"}">${i+1}<small>${x>=1?"on":x<=0?"off":Math.round(x*100)+"%"}</small></span>`).join("")}</div>`;};
-  const tg=fr.targets.map(t=>`<div class="tg"><b>T${t.n} · ${esc(t.label)}</b> at ${fmt(t.d,1)} m${t.detected?"":" (not detected)"}: `+
-    t.points.map(p=>`${esc(p.label)} ${p.E_lx==null?"—":fmt(p.E_lx,p.E_lx<1?3:1)} lx${p.E_max_lx!=null?` (limit ${p.E_max_lx})`:""} ${adbRes(p.result)}`).join(" · ")+`</div>`).join("");
+  const tg=fr.targets.map(t=>`<div class="tg"><b>T${esc(t.n)} · ${esc(t.label)}</b> at ${fmt(t.d,1)} m${t.detected?"":" (not detected)"}: `+
+    t.points.map(p=>`${esc(p.label)} ${p.E_lx==null?"—":fmt(p.E_lx,p.E_lx<1?3:1)} lx${p.E_max_lx!=null?` (limit ${esc(p.E_max_lx)})`:""} ${adbRes(p.result)}`).join(" · ")+`</div>`).join("");
   $("#adbInfo").innerHTML=`<div>Kept flux ${fr.keptFlux==null?"—":fmt(100*fr.keptFlux,1)+" %"}${fr.fallback?` · low-beam fallback (${esc(fr.fallback)})`:""} · segments, 1 = leftmost file order</div>`+
     segRow("L")+segRow("R")+tg;
 }
