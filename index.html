@@ -28,7 +28,7 @@ img{max-width:100%}
   --ink:var(--cds-text-primary,#161616); --muted:var(--cds-text-secondary,#525a66);
   --line:var(--cds-border-subtle,#d5d9e0); --line-soft:var(--cds-grid,#e4e7ec);
   --accent:var(--cds-button-primary,#0f62fe); --accent-ink:#ffffff; --accent-soft:var(--cds-info-bg,#edf5ff);
-  --pass:var(--cds-ok,#24a148); --fail:var(--cds-bad,#da1e28); --good:var(--cds-ok,#24a148); --bad:var(--cds-bad,#da1e28);
+  --pass:var(--cds-ok,#24a148); --fail:var(--cds-bad,#da1e28);
   --info:var(--cds-text-helper,#6f7682); --warn:var(--cds-warn-text,#8e6a00);
   --f-display:var(--font-display,"Arial Narrow",sans-serif);
   --f-body:var(--font-body,"Segoe UI",system-ui,sans-serif);
@@ -36,7 +36,6 @@ img{max-width:100%}
   --plot-bg:#0d151d; --plot-ink:#c7d4de; --plot-dim:#8494a1; --plot-grid:rgba(199,212,222,.13); --plot-axis:rgba(199,212,222,.45);
 }
 *{box-sizing:border-box}
-[hidden]{display:none!important}
 html,body{background:var(--bg);color:var(--ink)}
 body{font-family:var(--f-body);font-size:15px;line-height:1.45;font-variant-numeric:tabular-nums}
 .bench{display:grid;grid-template-columns:372px minmax(0,1fr);gap:20px;align-items:start}
@@ -45,8 +44,6 @@ h1,h2{text-wrap:balance}
 /* ---- control rail ---- */
 aside{background:var(--surface);border:1px solid var(--line);border-radius:0;min-width:0;display:flex;flex-direction:column;
   position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:hidden}
-.brand{display:flex;align-items:center;gap:10px}
-.logo{width:32px;height:32px;flex:none}
 .rail-body{overflow-y:auto;overscroll-behavior:contain;padding:14px 14px 10px;display:flex;flex-direction:column;gap:14px;min-height:0}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--sunk);border-radius:0;padding:3px;gap:3px}
 .seg button{font:600 13.5px var(--f-body);border:0;border-radius:0;padding:8px 4px;background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap}
@@ -549,21 +546,20 @@ function parseIES(text,name){
   const head=nums.slice(p,p+10); p+=10;
   const nv=head[3]|0, nh=head[4]|0, ptype=head[5]|0, mult=head[2];
   const ballast=nums[p]; p+=3;
-  if(!(nv>1&&nh>0)) throw new Error("The angle counts in the file header are not valid.");
+  if(ptype===1) throw new Error("This file uses Type C photometry (a luminaire). Headlamps need H-V photometry (Type A or B). Re-export the file with H-V angles.");
+  if(!(nv>1&&nh>1)) throw new Error(`The file has ${nh} horizontal and ${nv} vertical angles. At least two of each are needed.`);
   const V=nums.slice(p,p+nv); p+=nv;
   const H=nums.slice(p,p+nh); p+=nh;
   const cd=nums.slice(p,p+nv*nh);
-  if(cd.length<nv*nh||cd.some(x=>!Number.isFinite(x))) throw new Error("The candela table is incomplete or has unreadable values.");
-  if(ptype===1) throw new Error("This file uses Type C photometry (a luminaire). Headlamps need H-V photometry (Type A or B). Re-export the file with H-V angles.");
+  if(cd.length<nv*nh||[V,H,cd].some(a=>a.some(x=>!Number.isFinite(x)))) throw new Error("The angles or the candela table are incomplete or have unreadable values.");
   const k=(Number.isFinite(mult)?mult:1)*(Number.isFinite(ballast)&&ballast>0?ballast:1);
   const rows=[]; for(let h=0;h<nh;h++) rows.push(cd.slice(h*nv,(h+1)*nv).map(x=>x*k));
   return {name,H,V,rows,ptype};
 }
 function prepare(raw,mirror){
   let H=raw.H.slice(), rows=raw.rows.map(r=>r.slice());
-  if(H.length>1 && H[0]>=0){ // laterally symmetric file, mirror to negative H
-    if(H[0]===0){H=H.slice(1).reverse().map(x=>-x).concat(H); rows=rows.slice(1).reverse().concat(rows);}
-    else {H=H.slice().reverse().map(x=>-x).concat(H); rows=rows.slice().reverse().concat(rows);}
+  if(H[0]===0){ // laterally symmetric file, mirror to negative H (a file starting above 0 is an off-axis beam, used as measured)
+    H=H.slice(1).reverse().map(x=>-x).concat(H); rows=rows.slice(1).reverse().concat(rows);
   }
   if(mirror){H=H.map(x=>-x).reverse(); rows=rows.slice().reverse();}
   const hi=H.map((v,i)=>i).sort((a,b)=>H[a]-H[b]);
@@ -577,7 +573,6 @@ function bs(a,x){let lo=0,hi=a.length-2; if(x<=a[0])return 0; if(x>=a[hi+1])retu
 function intensity(L,H,V){
   const hs=L.Hs,vs=L.Vs;
   if(H<hs[0]||H>hs[hs.length-1]||V<vs[0]||V>vs[vs.length-1]) return 0;
-  if(hs.length===1){const j=bs(vs,V), tv=(V-vs[j])/(vs[j+1]-vs[j]); return L.cd[j]*(1-tv)+L.cd[j+1]*tv;}
   const i=bs(hs,H), j=bs(vs,V), nv=L.nv;
   const th=(H-hs[i])/(hs[i+1]-hs[i]), tv=(V-vs[j])/(vs[j+1]-vs[j]);
   const c=L.cd, a=i*nv+j, b=(i+1)*nv+j;
@@ -611,7 +606,6 @@ function classifyBeam(raw){
   // width of the beam at 10 % of peak along the peak row
   let w0=null,w1=null; for(let h=Hmin;h<=Hmax;h+=0.25){if(intensity(P,h,P.pV)>=0.1*peak){if(w0===null)w0=h; w1=h;}}
   const w10=w0===null?0:w1-w0;
-  const kcd=Math.round(peak/1000);
   const out={type:"Unclear",side:null,detail:[]};
   if(sharp.length>=Math.ceil(cols.length/2) && L.length && R.length){
     const vL=mean(L.map(c=>c.vc)), vR=mean(R.map(c=>c.vc)), d=vR-vL;
@@ -744,8 +738,7 @@ function buildLamps(){
     addPair(pr.id,pr.name||`Pair ${i+2}`,+pr.x||0,+pr.y||0,+pr.sep||0,+pr.height||0.05,+pr.aim||0,+pr.toe||0,A,B,PAIR_COLORS[i%PAIR_COLORS.length]);
   });
 }
-const aimDeg=()=>S.aimUnit==="pct"?Math.atan(S.aim/100)/D2R:S.aim;
-const aimPct=()=>S.aimUnit==="pct"?S.aim:Math.tan(S.aim*D2R)*100;
+const convAim=(a,from,to)=>from===to?a:+(to==="pct"?Math.tan(a*D2R)*100:Math.atan(a/100)/D2R).toFixed(3);
 /* HSPR reference lookup: H, V snapped to the 0.05° grid and clamped to H ±45°, V ±15°,
    then read from the photometric data shifted by the aim (bilinear on the source table). */
 const HS_STEP=0.05;
@@ -817,8 +810,13 @@ if(!S.reqs) S.reqs=exampleReqs();
 const ensureIds=()=>S.reqs.forEach(r=>{if(!r.id) r.id=reqSeq++; else reqSeq=Math.max(reqSeq,r.id+1);});
 ensureIds();
 
-function rangeOn(y,thr,xMax=400,dx=0.1){let last=null; for(let x=dx;x<=xMax;x+=dx){if(meets(Eat(x,y),thr)) last=x;} return last;}
-function widthAt(x,thr,lim=40,dy=0.05){let a=null,b=null; for(let y=-lim;y<=lim;y+=dy){if(meets(Eat(x,y),thr)){if(a===null)a=y; b=y;}} return a===null?null:[a,b];}
+/* Ranges are searched up to RANGE_MAX. A check with a higher limit searches just past that limit (at most 2000 m), so its verdict is real.
+   A range that ends at the search limit is shown with "≥", because the light reaches further. */
+const RANGE_MAX=400, WIDTH_LIM=60;
+const reqXMax=r=>Math.min(2000,Math.max(RANGE_MAX,Math.ceil(+r.limit||0)+1));
+const fmtReach=(d,dec,xMax=RANGE_MAX)=>(d>=xMax?"≥ ":"")+fmt(d,dec);
+function rangeOn(y,thr,xMax=RANGE_MAX){let last=null; for(let i=1;i<=xMax*10;i++){const x=i/10; if(meets(Eat(x,y),thr)) last=x;} return last;}
+function widthAt(x,thr,lim=WIDTH_LIM,dy=0.05){let a=null,b=null; for(let y=-lim;y<=lim;y+=dy){if(meets(Eat(x,y),thr)){if(a===null)a=y; b=y;}} return a===null?null:[a,b];}
 /* Zone statistics on a regular sample grid. 0.5 × 0.25 m (fast, capped at 200 × 80 points) or a fine 0.1 / 0.05 m grid
    (capped at 4000 × 800). While inputs are still changing, fine zones use the fast grid and are refined 250 ms later. */
 let fineReady=true, fineT=0;
@@ -832,7 +830,7 @@ function zoneStat(r){
   return r.stat==="min"?mn:r.stat==="avg"?s/c:mx;
 }
 /* farthest distance where E reaches thr anywhere between y1 and y2: coarse scan from far to near, then refine */
-function maxReach(thr,y1,y2,xMax=400){
+function maxReach(thr,y1,y2,xMax=RANGE_MAX){
   const ya=Math.min(y1,y2), yb=Math.max(y1,y2);
   const hitRow=(x,ys)=>{let best=null; for(const y of ys){const e=Eat(x,y); if(meets(e,thr)&&(best===null||e>best.e)) best={y,e};} return best;};
   const grid=(a,b,st)=>{const o=[]; for(let y=a;y<=b+1e-9;y+=st) o.push(+y.toFixed(4)); return o;};
@@ -841,16 +839,17 @@ function maxReach(thr,y1,y2,xMax=400){
   for(let x=xMax;x>0;x-=1){if(hitRow(x,coarseY)){xc=x; break;}}
   if(xc===null) return null;
   let found={x:xc,y:hitRow(xc,coarseY).y};
+  if(xc>=xMax) return found;
   for(let x=xc+1;x>=xc;x-=0.05){const h=hitRow(+x.toFixed(3),grid(ya,yb,0.05)); if(h){found={x:+x.toFixed(2),y:h.y}; break;}}
   return found;
 }
 function evalReq(r){
   let v=null,unit="lx",txt;
   if(r.type==="point"){v=Eat(+r.x,+r.y); txt=fmt(v,2)+" lx";}
-  else if(r.type==="range"){const d=rangeOn(+r.y,+r.thr); v=d===null?0:d; unit="m"; txt=d===null?"not reached":fmt(d,1)+" m";}
+  else if(r.type==="range"){const xm=reqXMax(r), d=rangeOn(+r.y,+r.thr,xm); v=d===null?0:d; unit="m"; txt=d===null?"not reached":fmtReach(d,1,xm)+" m";}
   else if(r.type==="width"){const w=widthAt(+r.x,+r.thr); v=w?w[1]-w[0]:0; unit="m"; txt=w?fmt(v,2)+" m":"none";}
-  else if(r.type==="maxrange"){const m=maxReach(+r.thr,+r.y1,+r.y2); v=m?m.x:0; unit="m";
-    txt=m?`${fmt(m.x,1)} m at ${Math.abs(m.y)<0.005?"axis":fmt(Math.abs(m.y),2)+" m "+(m.y>0?"L":"R")}`:"not reached";
+  else if(r.type==="maxrange"){const xm=reqXMax(r), m=maxReach(+r.thr,+r.y1,+r.y2,xm); v=m?m.x:0; unit="m";
+    txt=m?`${fmtReach(m.x,1,xm)} m at ${Math.abs(m.y)<0.005?"axis":fmt(Math.abs(m.y),2)+" m "+(m.y>0?"L":"R")}`:"not reached";
     const ok0=(r.limit===null||r.limit===undefined||r.limit==="")?null:(r.op==="<="?v<=+r.limit:v>=+r.limit);
     return {v,txt,ok:ok0,unit,at:m};}
   else if(r.type==="zone"){v=zoneStat(r); txt=`${r.stat||"max"} ${fmt(v,2)} lx`;}
@@ -960,7 +959,7 @@ function drawBase(){
         if(Number.isFinite(+r.limit)&&r.limit!==null&&r.limit!==""){c.setLineDash([4,3]); c.beginPath(); c.moveTo(X(+r.limit),Y(Math.min(yb,VIEW.y1))); c.lineTo(X(+r.limit),Y(Math.max(ya,VIEW.y0))); c.stroke(); c.setLineDash([]);}
         if(at){const px=X(Math.min(at.x,VIEW.x1)),py=Y(at.y); c.beginPath(); c.arc(px,py,4.5,0,7); c.stroke(); c.beginPath(); c.arc(px,py,1.8,0,7); c.fill(); lx=px+7; ly=py-8;}
         else {lx=X(+r.limit||0)+5; ly=VIEW.m.t+10;}}
-      else if(r.type==="width"){const px=X(+r.x), w=widthAt(+r.x,+r.thr,Math.max(30,Math.abs(S.ymin),Math.abs(S.ymax)));
+      else if(r.type==="width"){const px=X(+r.x), w=widthAt(+r.x,+r.thr);
         if(w){c.beginPath(); c.moveTo(px,Y(w[0])); c.lineTo(px,Y(w[1])); c.stroke(); [0,1].forEach(k=>{c.beginPath(); c.moveTo(px-5,Y(w[k])); c.lineTo(px+5,Y(w[k])); c.stroke();});}
         lx=px+6; ly=(w?Y(w[1]):VIEW.m.t+10)-8;}
       c.fillStyle="#e6eef4"; c.fillText(tag,lx,ly);
@@ -1017,18 +1016,17 @@ function renderResults(){
   const thr=parseList(S.thr).slice(0,4), wx=parseList(S.widthX).slice(0,6);
   const lines=[{name:"Vehicle axis",y:0}].concat((S.markings||[]).map(m=>({name:m.name,y:+m.y})));
   // range: sample each line once, reuse for all thresholds
-  const rows=lines.map(L=>{const last=thr.map(()=>null); for(let x=0.1;x<=400;x+=0.1){const e=Eat(x,L.y); thr.forEach((t,k)=>{if(meets(e,t)) last[k]=x;});} return {L,last};});
+  const rows=lines.map(L=>{const last=thr.map(()=>null); for(let i=1;i<=RANGE_MAX*10;i++){const x=i/10, e=Eat(x,L.y); thr.forEach((t,k)=>{if(meets(e,t)) last[k]=x;});} return {L,last};});
   $("#rangeTbl").innerHTML=`<thead><tr><th>Line</th><th class="num">Position</th>${thr.map(t=>`<th class="num">${t} lx</th>`).join("")}</tr></thead><tbody>`+
-    rows.map(({L,last})=>`<tr><td>${esc(L.name)}</td><td class="num">${Math.abs(L.y)<0.005?"axis":fmt(Math.abs(L.y),2)+" m "+(L.y>0?"L":"R")}</td>${last.map(d=>`<td class="num">${d===null?"—":fmt(d,1)+" m"}</td>`).join("")}</tr>`).join("")+"</tbody>";
-  const lim=Math.max(30,Math.abs(S.ymin),Math.abs(S.ymax));
+    rows.map(({L,last})=>`<tr><td>${esc(L.name)}</td><td class="num">${Math.abs(L.y)<0.005?"axis":fmt(Math.abs(L.y),2)+" m "+(L.y>0?"L":"R")}</td>${last.map(d=>`<td class="num">${d===null?"—":fmtReach(d,1)+" m"}</td>`).join("")}</tr>`).join("")+"</tbody>";
   $("#widthTbl").innerHTML=`<thead><tr><th>Distance</th>${thr.map(t=>`<th class="num">${t} lx</th>`).join("")}</tr></thead><tbody>`+
-    wx.map(x=>`<tr><td>${x} m</td>${thr.map(t=>{const w=widthAt(x,t,lim); return `<td class="num" title="${w?`${fmt(Math.abs(w[0]),2)} m ${w[0]>0?"L":"R"} to ${fmt(Math.abs(w[1]),2)} m ${w[1]>0?"L":"R"}`:""}">${w?fmt(w[1]-w[0],1)+" m":"—"}</td>`;}).join("")}</tr>`).join("")+"</tbody>";
+    wx.map(x=>`<tr><td>${x} m</td>${thr.map(t=>{const w=widthAt(x,t); return `<td class="num" title="${w?`${fmt(Math.abs(w[0]),2)} m ${w[0]>0?"L":"R"} to ${fmt(Math.abs(w[1]),2)} m ${w[1]>0?"L":"R"}`:""}">${w?fmt(w[1]-w[0],1)+" m":"—"}</td>`;}).join("")}</tr>`).join("")+"</tbody>";
   const hits=LAMPS.map(L=>{const el=Math.asin(L.f[2])/D2R+L.aimV; return {L,el,d:el<0?L.pz/Math.tan(-el*D2R):null};});
   const kv=(k,v,e,cls)=>`<div class="kv ${cls||""}"><b>${k}</b><span>${v}</span>${e?`<em>${e}</em>`:""}</div>`;
   const nCh=S.reqs.filter(r=>lastEval[r.id]&&lastEval[r.id].ok!==null).length, nFail=S.reqs.filter(r=>lastEval[r.id]&&lastEval[r.id].ok===false).length;
   const b=rawL.beam, side=y=>Math.abs(y)<0.005?"axis":`${fmt(Math.abs(y),1)} m ${y>0?"L":"R"}`;
   const axis=rows[0]?rows[0].last:[]; const t0=thr[0], t1=thr[thr.length-1];
-  const wAt=wx.includes(20)?20:wx[0], wv=wAt!=null&&t0!=null?widthAt(wAt,t0,lim):null;
+  const wAt=wx.includes(20)?20:wx[0], wv=wAt!=null&&t0!=null?widthAt(wAt,t0):null;
   const mainHits=hits.filter(h=>h.L.group===0), sideHits=mainHits.map(h=>h.d===null?"—":fmt(h.d,0)).join(" / ");
   $("#summary").innerHTML=
     kv("Customer checks",!S.reqs.length?"No checks":!nCh?"No limits set":nFail?`${nFail} of ${nCh} fail`:`Pass ${nCh}/${nCh}`,
@@ -1036,7 +1034,7 @@ function renderResults(){
        "verdict "+(!nCh?"":nFail?"bad":"ok"))+
     kv("Beam",b?esc(b.type+(b.side?" · "+b.side:"")):"—",esc(rawL.sample?"sample beam":rawL.name))+
     kv("E max",`${fmt(G.emax,G.emax<10?2:0)} lx`,`${fmt(G.ex,1)} m, ${side(G.ey)}`)+
-    kv(`Reach ${t0??"–"} / ${t1??"–"} lx`,`${axis[0]==null?"—":fmt(axis[0],0)} / ${axis[axis.length-1]==null?"—":fmt(axis[axis.length-1],0)} m`,"along the vehicle axis")+
+    kv(`Reach ${t0??"–"} / ${t1??"–"} lx`,`${axis[0]==null?"—":fmtReach(axis[0],0)} / ${axis[axis.length-1]==null?"—":fmtReach(axis[axis.length-1],0)} m`,"along the vehicle axis")+
     kv("Axis on road",`${sideHits||"—"} m`,(mainHits.map(h=>h.L.name).join(" / ")||"main")+" lamp"+(S.pairs.some(p=>p.on)?", main pair":""))+
     kv(`Width at ${wAt??"–"} m`,wv?`${fmt(wv[1]-wv[0],1)} m`:"—",t0!=null?`at ${t0} lx`:"")+
     (ADB.on?kv("ADB frame",`t ${fmt(ADB.sc.frames[ADB.k].t,2)} s`,`${["L","R"].map(k=>(ADB.sc.frames[ADB.k].weights[k]||[]).filter(w=>w<=0).length).join(" / ")} segments off (L / R)`):"")+
@@ -1063,7 +1061,7 @@ function renderReqs(){
   if(document.activeElement!==$("#reqJson")) $("#reqJson").value=JSON.stringify(S.reqs.map(({id,...r})=>r),null,2);
 }
 function buildReqTable(){
-  const num=(r,k,u,step)=>`<label>${k}<input type="number" step="${step||0.5}" data-r="${r.id}" data-k="${k}" value="${r[k]??""}" aria-label="${k} in ${u}">${u}</label>`;
+  const num=(r,k,u,step)=>`<label>${k}<input type="number" step="${step||0.5}" data-r="${r.id}" data-k="${k}" value="${esc(r[k]??"")}" aria-label="${k} in ${u}">${u}</label>`;
   const params=r=>{
     if(r.type==="point") return num(r,"x","m")+num(r,"y","m",0.05);
     if(r.type==="range") return num(r,"y","m",0.05)+num(r,"thr","lx",0.5);
@@ -1076,7 +1074,7 @@ function buildReqTable(){
       <td><input type="text" class="lab" data-r="${r.id}" data-k="label" value="${esc(r.label||"")}" aria-label="Requirement name"></td>
       <td><select data-r="${r.id}" data-k="type" aria-label="Check type">${[["point","point"],["range","range on line"],["maxrange","max range"],["width","width"],["zone","zone"]].map(([t,l])=>`<option value="${t}" ${r.type===t?"selected":""}>${l}</option>`).join("")}</select></td>
       <td><div class="params">${params(r)}</div></td>
-      <td><div class="lim"><select data-r="${r.id}" data-k="op" aria-label="Comparison"><option value=">=" ${r.op!=="<="?"selected":""}>≥</option><option value="<=" ${r.op==="<="?"selected":""}>≤</option></select><input type="number" step="0.5" data-r="${r.id}" data-k="limit" value="${r.limit??""}" placeholder="none" aria-label="Limit"><span class="unit"></span></div></td>
+      <td><div class="lim"><select data-r="${r.id}" data-k="op" aria-label="Comparison"><option value=">=" ${r.op!=="<="?"selected":""}>≥</option><option value="<=" ${r.op==="<="?"selected":""}>≤</option></select><input type="number" step="0.5" data-r="${r.id}" data-k="limit" value="${esc(r.limit??"")}" placeholder="none" aria-label="Limit"><span class="unit"></span></div></td>
       <td class="meas num"></td><td class="res"></td>
       <td><button class="btn ghost" type="button" data-del="${r.id}" aria-label="Delete check ${i+1}">✕</button></td></tr>`).join("");
 }
@@ -1190,7 +1188,7 @@ function adbSide(ph,k,mirror,cache){
       for(let a=0;a<G.Hs.length;a++){const m=adbMask(G.Hs[a],i,ph.edges,soft); if(!m) continue; for(let b=0;b<nv;b++) out[a*nv+b]=hg[a*nv+b]*m;}
       return out;});}
   else segs=segTabs.map(x=>adbResample(x.P,G));
-  return {G,base,segs,lowRaw:low?low.raw:null,key:[pick(ph.lowBeam),pick(ph.highBeam),...(pick(ph.segments)||[])]};
+  return {G,base,segs,lowRaw:low?low.raw:null};
 }
 function adbCompose(){
   const fr=ADB.sc.frames[ADB.k], out={};
@@ -1201,7 +1199,7 @@ function adbCompose(){
     out[k]={Hs:sd.G.Hs,Vs:sd.G.Vs,cd,nv,peak,pH:sd.G.Hs[Math.floor(pi/nv)],pV:sd.G.Vs[pi%nv]};}
   ADB.P=out;
 }
-const ADB_KEYS=["method","evalH","aimUnit","height","sep","aim","toe","pitch","roll","angleSys","only","mirrorRight","mirrorAll","side","laneW","ownN","oppN","vehLane","laneOff","xmax","yfit"];
+const ADB_KEYS=["method","evalH","aimUnit","height","sep","aim","toe","pitch","roll","angleSys","only","mirrorRight","mirrorAll","side","laneW","ownN","oppN","vehLane","laneOff","xmax","yfit","ymin","ymax"];
 function adbLoad(text,name){
   const o=JSON.parse(text);
   if(!o||o.format!=="adbsim-road-scenario") throw new Error("This is not an adbSim road scenario (format \"adbsim-road-scenario\").");
@@ -1213,7 +1211,9 @@ function adbLoad(text,name){
   const R=sameR?L:adbSide(ph,"R",mirror,cache);
   for(const [k,sd] of [["L",L],["R",R]]){const n=sd.segs.length, bad=o.frames.findIndex(f=>!f.weights||!Array.isArray(f.weights[k])||f.weights[k].length!==n);
     if(bad>=0) throw new Error(`Frame ${bad+1}: the ${k==="L"?"left":"right"} lamp needs ${n} segment weights.`);}
-  if(!ADB.on) ADB.prev={S:Object.fromEntries(ADB_KEYS.map(k=>[k,S[k]])),markings:S.markings,rawL,rawR};
+  adbStop();   // a scenario that is still playing would keep its old timeline
+  if(!ADB.on) ADB.prev={S:Object.fromEntries(ADB_KEYS.map(k=>[k,S[k]])),markings:S.markings,rawL,rawR,pairAim:new Map(S.pairs.map(p=>[p.id,p.aim]))};
+  S.pairs.forEach(p=>p.aim=convAim(+p.aim||0,S.aimUnit,"deg"));   // the scenario works in degrees
   Object.assign(ADB,{on:true,name,sc:o,sides:{L,R},k:0});
   // mounting, road and evaluation as in adbSim; the beam files are already mirrored to H right-positive
   const m=o.mounting||{}, rd=o.road||{}, ev=o.evaluation||{};
@@ -1223,14 +1223,17 @@ function adbLoad(text,name){
     xmax:+ev.xMax||S.xmax,yfit:"road"});
   rawL=L.lowRaw||rawL; rawL=Object.assign(Object.create(Object.getPrototypeOf(rawL)),rawL,{name:`adbSim scenario: ${name}`}); rawR=null;
   if(!rawL.beam) rawL.beam=classifyBeam(rawL);
-  adbCompose(); buildMarkings(); renderMarkings(); fitY(); adbSyncControls(); adbUI();
+  adbCompose(); buildMarkings(); renderMarkings(); fitY(); adbSyncControls(); renderPairs(); adbUI();
   $("#sec-adb").open=true;
 }
 function adbUnload(){
   if(!ADB.on) return;
-  const pv=ADB.prev; Object.assign(S,pv.S); S.markings=pv.markings; rawL=pv.rawL; rawR=pv.rawR;
+  const pv=ADB.prev;
+  // lamp pair aim back to the earlier unit; the exact earlier value unless it was edited meanwhile
+  S.pairs.forEach(p=>{const a=convAim(+p.aim||0,S.aimUnit,pv.S.aimUnit), a0=pv.pairAim.get(p.id); p.aim=a0!==undefined&&Math.abs(a-a0)<0.003?a0:a;});
+  Object.assign(S,pv.S); S.markings=pv.markings; rawL=pv.rawL; rawR=pv.rawR;
   adbStop(); Object.assign(ADB,{on:false,sc:null,sides:null,P:null,prev:null});
-  renderMarkings(); adbSyncControls(); adbUI(); schedule(true); toast("ADB scenario unloaded");
+  renderMarkings(); adbSyncControls(); renderPairs(); adbUI(); schedule(true); toast("ADB scenario unloaded");
 }
 function adbSyncControls(){
   NUM.forEach(k=>{$("#"+k).value=S[k];}); SEL.forEach(k=>{$("#"+k).value=S[k];}); CHK.forEach(k=>{$("#"+k).checked=!!S[k];});
@@ -1249,8 +1252,8 @@ function adbUI(){
   if(Math.abs(+(o.mounting||{}).aimH_deg||0)>1e-9) notes.push(`horizontal aim ${o.mounting.aimH_deg}° not applied (Road Illuminate has toe only)`);
   if(S.pairs.some(p=>p.on)) notes.push("extra lamp pairs are on and add their light");
   $("#metaAdb").innerHTML=[`${esc(o.generator||"adbSim")} · ${ph.mode==="synthetic"?`high beam + ${n} boundaries-based segments`:`${n} segment files`} per lamp`,
-    `${ADB.sides.R===ADB.sides.L?"right lamp uses the left files":"separate right-lamp files"} · ${ph.angleSystem} · table ${ADB.sides.L.G.Hs.length}×${ADB.sides.L.G.Vs.length}`,
-    `controller: margin ${o.controller?.marginH_deg??"?"}°/${o.controller?.marginV_deg??"?"}°, latency ${o.controller?.latency_ms??0} ms${o.dynamic?", moving targets":", static scene"}`,
+    `${ADB.sides.R===ADB.sides.L?"right lamp uses the left files":"separate right-lamp files"} · ${S.angleSys} · table ${ADB.sides.L.G.Hs.length}×${ADB.sides.L.G.Vs.length}`,
+    `controller: margin ${esc(o.controller?.marginH_deg??"?")}°/${esc(o.controller?.marginV_deg??"?")}°, latency ${esc(o.controller?.latency_ms??0)} ms${o.dynamic?", moving targets":", static scene"}`,
     ...notes.map(t=>`<span style="color:var(--warn)">${esc(t)}</span>`)].join("<br>");
   const sl=$("#adbFrame"); sl.max=fr.length-1; sl.value=ADB.k; sl.disabled=fr.length<2; $("#adbPlay").disabled=fr.length<2;
   adbInfo();
@@ -1262,8 +1265,8 @@ function adbInfo(){
   $("#adbTime").textContent=`t ${fmt(fr.t,2)} s · ${ADB.k+1}/${N}`;
   const segRow=k=>{const w=fr.weights[k]||[]; return `<div class="segs"><span class="lbl">${k==="L"?"Left":"Right"}</span>${w.map((x,i)=>
     `<span class="sg ${x>=1?"on":x<=0?"off":"dim"}" title="Segment ${i+1}: ${x>=1?"on":x<=0?"off":Math.round(x*100)+" %"}">${i+1}<small>${x>=1?"on":x<=0?"off":Math.round(x*100)+"%"}</small></span>`).join("")}</div>`;};
-  const tg=fr.targets.map(t=>`<div class="tg"><b>T${t.n} · ${esc(t.label)}</b> at ${fmt(t.d,1)} m${t.detected?"":" (not detected)"}: `+
-    t.points.map(p=>`${esc(p.label)} ${p.E_lx==null?"—":fmt(p.E_lx,p.E_lx<1?3:1)} lx${p.E_max_lx!=null?` (limit ${p.E_max_lx})`:""} ${adbRes(p.result)}`).join(" · ")+`</div>`).join("");
+  const tg=fr.targets.map(t=>`<div class="tg"><b>T${esc(t.n)} · ${esc(t.label)}</b> at ${fmt(t.d,1)} m${t.detected?"":" (not detected)"}: `+
+    t.points.map(p=>`${esc(p.label)} ${p.E_lx==null?"—":fmt(p.E_lx,p.E_lx<1?3:1)} lx${p.E_max_lx!=null?` (limit ${esc(p.E_max_lx)})`:""} ${adbRes(p.result)}`).join(" · ")+`</div>`).join("");
   $("#adbInfo").innerHTML=`<div>Kept flux ${fr.keptFlux==null?"—":fmt(100*fr.keptFlux,1)+" %"}${fr.fallback?` · low-beam fallback (${esc(fr.fallback)})`:""} · segments, 1 = leftmost file order</div>`+
     segRow("L")+segRow("R")+tg;
 }
@@ -1324,7 +1327,7 @@ NUM.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("input",()
   if(ROAD.has(k)){buildMarkings(); renderMarkings(); fitY();}
   schedule(true);});});
 SEL.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("change",()=>{
-  if(k==="aimUnit"&&el.value!==S.aimUnit){const cv2=a=>+(el.value==="pct"?Math.tan(a*D2R)*100:Math.atan(a/100)/D2R).toFixed(3);
+  if(k==="aimUnit"&&el.value!==S.aimUnit){const cv2=a=>convAim(a,S.aimUnit,el.value);
     S.aim=cv2(S.aim); $("#aim").value=S.aim; S.pairs.forEach(p=>p.aim=cv2(+p.aim||0)); S.aimUnit=el.value; renderPairs();}
   S[k]=el.value; if(ROAD.has(k)){buildMarkings(); renderMarkings();} fitY(); schedule(true);});});
 TXT.forEach(k=>{const el=$("#"+k); el.value=S[k]; el.addEventListener("change",()=>{S[k]=el.value; schedule(true);});});
@@ -1449,7 +1452,7 @@ $("#copyCsv").addEventListener("click",()=>{
   copy(out.join("\n"),`Grid copied: ${xs.length} × ${ys.length} points in lx`);});
 
 function copy(text,msg){
-  const done=()=>toast(msg), fail=()=>{const ta=$("#reqJson"); const old=ta.value; ta.value=text; ta.closest("details").open=true; ta.focus(); ta.select(); toast("Copy was blocked. The text is selected in the JSON box; press Ctrl+C."); setTimeout(()=>{},0);};
+  const done=()=>toast(msg), fail=()=>{const ta=$("#reqJson"); ta.value=text; ta.closest("details").open=true; ta.focus(); ta.select(); toast("Copy was blocked. The text is selected in the JSON box; press Ctrl+C.");};
   try{navigator.clipboard.writeText(text).then(done,fail);}catch(e){fail();}
 }
 let tt=0; function toast(m){const t=$("#toast"); t.textContent=m; t.classList.add("show"); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove("show"),2400);}

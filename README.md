@@ -156,7 +156,7 @@ The mapping of the IES labels "Type A" and "Type B" to these two systems is not 
 | `--roll` | deg | 0.0 | Vehicle roll; positive = left side up | −3 to +3 |
 | `--pivot-x` | m | 0.0 | x position of the pitch pivot. 0 = pitch rotates the lamps in place; −2.7 = pivot at a rear axle 2.7 m back, so nose-up pitch also raises the lamps | −2.5 to −3.0 for the rear axle |
 | `--scale` | – | 1.0 | Multiplies all intensities, for example for supply voltage, ageing or tolerance | 0.8–1.1 |
-| `--lumens` | lm | none | Rescales each lamp file so its flux equals this value | – |
+| `--lumens` | lm | none | Rescales each lamp by the flux of its own file, so both lamps have this flux | – |
 
 **Order of rotations.** Each lamp is first aimed (aim, then toe) in the vehicle frame. The whole vehicle is then pitched about `--pivot-x` and rolled about the x axis. Both the lamp positions and the lamp axes move with the vehicle.
 
@@ -172,7 +172,7 @@ The mapping of the IES labels "Type A" and "Type B" to these two systems is not 
 | Evaluate one lamp | `--only left` or `--only right` | The other lamp is ignored |
 | Convert between traffic sides | `--mirror-all` | H is reversed for all lamps; a right-hand-traffic beam becomes a left-hand-traffic beam |
 
-If a file covers only H ≥ 0 (laterally symmetric beam, for example a high beam), the script mirrors it to negative H automatically.
+If the H angles of a file start exactly at 0 (laterally symmetric beam, for example a high beam), the script and the web tool mirror it to negative H automatically. A file that starts above 0 is taken as an off-axis beam and used as measured.
 
 ## 7. Evaluation options
 
@@ -189,7 +189,7 @@ If a file covers only H ≥ 0 (laterally symmetric beam, for example a high beam
 | `--csv` | none | File name for the grid export |
 | `--plot` | off | Shows the isolux plot |
 
-**Range** is the farthest distance along a line y = constant where E is still at or above the threshold. It is found on a 5 cm step, so it is accurate to about ±0.05 m.
+**Range** is the farthest distance along a line y = constant where E is still at or above the threshold. It is found on a 5 cm step, so it is accurate to about ±0.05 m. The search ends at `--x-max` (400 m in the web tool). If the threshold is still reached there, the script adds "or more" and the web tool shows "≥", because the light reaches further.
 
 **Width** is measured across the road at one distance, on a 2 cm step. It gives the outermost right and left points that reach the threshold. If the lit area has a gap in the middle, the width still spans the outermost points.
 
@@ -312,10 +312,12 @@ The flux in the file is found by integrating I over the measured range. The soli
 **Limitations**
 
 - The road is flat and level. There is no slope, camber or crest.
-- Only horizontal illuminance on the road is calculated. Road luminance (with an r-table), vertical illuminance on objects and glare at a driver's eye are not.
+- Illuminance is calculated on vertical planes facing the vehicle (default) or horizontally on the road surface. Road luminance (with an r-table), illuminance on objects facing other directions and glare at a driver's eye are not.
 - Bilinear interpolation follows the resolution of the file. Use a fine V step (0.1–0.25°) near the cut-off for accurate range values.
 - Light outside the measured H-V range is treated as zero.
 - TILT=INCLUDE data is skipped, not applied.
+- A ballast factor of 0 in the file counts as 1.
+- The file needs at least two horizontal and two vertical angles.
 
 **Troubleshooting**
 
@@ -365,6 +367,8 @@ The flux in the file is found by integrating I over the measured range. The soli
 
 | Date | Change |
 | --- | --- |
+| 2026-12-23 | Web tool: values from requirement and ADB scenario files are escaped before display, manual plot limits come back after an ADB scenario is unloaded, and loading a scenario stops playback. Script: `--plot` works for very dim beams and shows the aim unit, unreadable files give a short error message, and a ballast factor of 0 counts as 1 as in the web tool. Script and web tool: files with a single H angle are rejected instead of giving 0 lx. |
+| 2026-12-23 | Fixes that can change results. Script: `--lumens` scales each lamp by its own file's flux. Script and web tool: only files whose H starts exactly at 0 are mirrored, and ranges cut off by the search limit are marked. Web tool: range checks search past 400 m when their limit is higher, lit width is searched over ±60 m in the table, plot and checks, and lamp pair aim in percent is converted when an ADB scenario is loaded and restored when it is unloaded. |
 | 2026-12-10 | Web tool: intensity threshold. IES values below a limit (cd, or % of each file's peak) are set to 0 before the road calculation, removing stray low light; applies to all lamp files, not to beam-type detection or ADB scenarios. |
 | 2026-12-10 | Web tool: zone check sampling option. 0.5 × 0.25 m (fast, default as before), 0.1 × 0.1 m (fine) or 0.05 × 0.05 m (finest) for zone min / max / average; fine grids are calculated once inputs stop changing. |
 | 2026-11-25 | Web tool: flux solid angle option, as in HSPRevaluate. "Flat cell (as HSPR)", the default, counts dH·dV; "Exact, with cos V" weights each cell by cos V. Only the flux figure changes. |
