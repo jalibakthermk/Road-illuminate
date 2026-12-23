@@ -79,7 +79,6 @@ EXAMPLE
 
 import argparse
 import math
-import sys
 
 import numpy as np
 
@@ -107,10 +106,10 @@ class HeadlampIES:
         if tilt == "INCLUDE":
             pos += 1
             n = int(nums[pos]); pos += 1 + 2 * n
-        (self.n_lamps, self.lm_per_lamp, self.multiplier, n_v, n_h,
+        (_n_lamps, _lm_per_lamp, self.multiplier, n_v, n_h,
          self.ptype, _units, _w, _l, _h) = nums[pos:pos + 10]
         pos += 10
-        self.ballast, _f, self.watts = nums[pos:pos + 3]
+        self.ballast, _f, _watts = nums[pos:pos + 3]
         pos += 3
         n_v, n_h = int(n_v), int(n_h)
         self.V = np.array(nums[pos:pos + n_v]); pos += n_v

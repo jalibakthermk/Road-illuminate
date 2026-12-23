@@ -28,7 +28,7 @@ img{max-width:100%}
   --ink:var(--cds-text-primary,#161616); --muted:var(--cds-text-secondary,#525a66);
   --line:var(--cds-border-subtle,#d5d9e0); --line-soft:var(--cds-grid,#e4e7ec);
   --accent:var(--cds-button-primary,#0f62fe); --accent-ink:#ffffff; --accent-soft:var(--cds-info-bg,#edf5ff);
-  --pass:var(--cds-ok,#24a148); --fail:var(--cds-bad,#da1e28); --good:var(--cds-ok,#24a148); --bad:var(--cds-bad,#da1e28);
+  --pass:var(--cds-ok,#24a148); --fail:var(--cds-bad,#da1e28);
   --info:var(--cds-text-helper,#6f7682); --warn:var(--cds-warn-text,#8e6a00);
   --f-display:var(--font-display,"Arial Narrow",sans-serif);
   --f-body:var(--font-body,"Segoe UI",system-ui,sans-serif);
@@ -36,7 +36,6 @@ img{max-width:100%}
   --plot-bg:#0d151d; --plot-ink:#c7d4de; --plot-dim:#8494a1; --plot-grid:rgba(199,212,222,.13); --plot-axis:rgba(199,212,222,.45);
 }
 *{box-sizing:border-box}
-[hidden]{display:none!important}
 html,body{background:var(--bg);color:var(--ink)}
 body{font-family:var(--f-body);font-size:15px;line-height:1.45;font-variant-numeric:tabular-nums}
 .bench{display:grid;grid-template-columns:372px minmax(0,1fr);gap:20px;align-items:start}
@@ -45,8 +44,6 @@ h1,h2{text-wrap:balance}
 /* ---- control rail ---- */
 aside{background:var(--surface);border:1px solid var(--line);border-radius:0;min-width:0;display:flex;flex-direction:column;
   position:sticky;top:64px;max-height:calc(100vh - 80px);overflow:hidden}
-.brand{display:flex;align-items:center;gap:10px}
-.logo{width:32px;height:32px;flex:none}
 .rail-body{overflow-y:auto;overscroll-behavior:contain;padding:14px 14px 10px;display:flex;flex-direction:column;gap:14px;min-height:0}
 .seg{display:grid;grid-template-columns:1fr 1fr;background:var(--sunk);border-radius:0;padding:3px;gap:3px}
 .seg button{font:600 13.5px var(--f-body);border:0;border-radius:0;padding:8px 4px;background:transparent;color:var(--muted);cursor:pointer;white-space:nowrap}
@@ -610,7 +607,6 @@ function classifyBeam(raw){
   // width of the beam at 10 % of peak along the peak row
   let w0=null,w1=null; for(let h=Hmin;h<=Hmax;h+=0.25){if(intensity(P,h,P.pV)>=0.1*peak){if(w0===null)w0=h; w1=h;}}
   const w10=w0===null?0:w1-w0;
-  const kcd=Math.round(peak/1000);
   const out={type:"Unclear",side:null,detail:[]};
   if(sharp.length>=Math.ceil(cols.length/2) && L.length && R.length){
     const vL=mean(L.map(c=>c.vc)), vR=mean(R.map(c=>c.vc)), d=vR-vL;
@@ -744,8 +740,6 @@ function buildLamps(){
   });
 }
 const convAim=(a,from,to)=>from===to?a:+(to==="pct"?Math.tan(a*D2R)*100:Math.atan(a/100)/D2R).toFixed(3);
-const aimDeg=()=>S.aimUnit==="pct"?Math.atan(S.aim/100)/D2R:S.aim;
-const aimPct=()=>S.aimUnit==="pct"?S.aim:Math.tan(S.aim*D2R)*100;
 /* HSPR reference lookup: H, V snapped to the 0.05° grid and clamped to H ±45°, V ±15°,
    then read from the photometric data shifted by the aim (bilinear on the source table). */
 const HS_STEP=0.05;
@@ -1195,7 +1189,7 @@ function adbSide(ph,k,mirror,cache){
       for(let a=0;a<G.Hs.length;a++){const m=adbMask(G.Hs[a],i,ph.edges,soft); if(!m) continue; for(let b=0;b<nv;b++) out[a*nv+b]=hg[a*nv+b]*m;}
       return out;});}
   else segs=segTabs.map(x=>adbResample(x.P,G));
-  return {G,base,segs,lowRaw:low?low.raw:null,key:[pick(ph.lowBeam),pick(ph.highBeam),...(pick(ph.segments)||[])]};
+  return {G,base,segs,lowRaw:low?low.raw:null};
 }
 function adbCompose(){
   const fr=ADB.sc.frames[ADB.k], out={};
@@ -1458,7 +1452,7 @@ $("#copyCsv").addEventListener("click",()=>{
   copy(out.join("\n"),`Grid copied: ${xs.length} × ${ys.length} points in lx`);});
 
 function copy(text,msg){
-  const done=()=>toast(msg), fail=()=>{const ta=$("#reqJson"); const old=ta.value; ta.value=text; ta.closest("details").open=true; ta.focus(); ta.select(); toast("Copy was blocked. The text is selected in the JSON box; press Ctrl+C."); setTimeout(()=>{},0);};
+  const done=()=>toast(msg), fail=()=>{const ta=$("#reqJson"); ta.value=text; ta.closest("details").open=true; ta.focus(); ta.select(); toast("Copy was blocked. The text is selected in the JSON box; press Ctrl+C.");};
   try{navigator.clipboard.writeText(text).then(done,fail);}catch(e){fail();}
 }
 let tt=0; function toast(m){const t=$("#toast"); t.textContent=m; t.classList.add("show"); clearTimeout(tt); tt=setTimeout(()=>t.classList.remove("show"),2400);}
